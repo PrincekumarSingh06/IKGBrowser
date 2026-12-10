@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="76dp"
+    android:height="76dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <!-- Scalloped 10-lobe Material You badge matching Chrome tips -->
+    <path
+        android:fillColor="@color/badge_scallop_bg"
+        android:pathData="M50,6 C55,6 59,10 64,11 C69,12 75,11 79,15 C83,19 82,25 84,30 C86,35 92,39 92,45 C92,50 88,55 88,60 C88,65 92,70 89,75 C86,80 80,80 76,84 C72,88 70,93 64,94 C59,95 55,91 50,91 C45,91 41,95 36,94 C30,93 28,88 24,84 C20,80 14,80 11,75 C8,70 12,65 12,60 C12,55 8,50 8,45 C8,39 14,35 16,30 C18,25 17,19 21,15 C25,11 31,12 36,11 C41,10 45,6 50,6 Z" />
+</vector>

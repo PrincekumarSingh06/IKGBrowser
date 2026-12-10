@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light / Default Material You Palette -->
+    <color name="bg_home">#EEF2F7</color>
+    <color name="surface_card">#FFFFFF</color>
+    <color name="surface_pill">#DDE3EC</color>
+    <color name="surface_pill_pressed">#CFD7E3</color>
+    <color name="surface_icon_circle">#F2F5FA</color>
+    <color name="badge_scallop_bg">#DCE5F7</color>
+    <color name="primary_action_blue">#22427C</color>
+    <color name="text_primary">#1F1F1F</color>
+    <color name="text_secondary">#444746</color>
+    <color name="text_hint">#3C4043</color>
+    <color name="dot_active">#1F1F1F</color>
+    <color name="dot_inactive">#C4C7C5</color>
+    <color name="divider_subtle">#E1E5EC</color>
+    <color name="progress_bar">#22427C</color>
+
+    <!-- Incognito Dark Material You Palette -->
+    <color name="bg_incognito">#1B1C20</color>
+    <color name="surface_incognito_card">#27292F</color>
+    <color name="surface_incognito_pill">#343740</color>
+    <color name="surface_incognito_icon">#32353E</color>
+    <color name="text_incognito_primary">#F1F3F4</color>
+    <color name="text_incognito_secondary">#BDC1C6</color>
+    <color name="primary_incognito_accent">#A8C7FA</color>
+    <color name="primary_incognito_on_accent">#062E6F</color>
+
+    <!-- Wordmark & Brand Accents -->
+    <color name="brand_blue">#4285F4</color>
+    <color name="brand_red">#EA4335</color>
+    <color name="brand_yellow">#FBBC05</color>
+    <color name="brand_green">#34A853</color>
+
+    <!-- Feed Card Dark Theme -->
+    <color name="feed_dark_bg">#0D1117</color>
+    <color name="feed_dark_surface">#161B22</color>
+    <color name="feed_dark_border">#30363D</color>
+    <color name="feed_dark_text">#E6EDF3</color>
+    <color name="feed_dark_muted">#8B949E</color>
+</resources>

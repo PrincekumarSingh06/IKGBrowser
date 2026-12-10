@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IKGBrowser</string>
+    <string name="search_hint">Search or type URL…</string>
+    <string name="search_hint_ai">Ask AI or search…</string>
+    <string name="ai_mode">AI Mode</string>
+    <string name="incognito">Incognito</string>
+    <string name="exit_incognito">Exit Incognito</string>
+    <string name="tips_header">IKGBrowser tips</string>
+    <string name="go_to_settings">Go to settings</string>
+    <string name="try_incognito">Try Incognito</string>
+    <string name="add_shortcut">Add shortcut</string>
+    <string name="new_tab">New tab</string>
+    <string name="new_incognito_tab">New Incognito tab</string>
+    <string name="tabs_title">Open tabs</string>
+    <string name="settings_title">IKGBrowser settings</string>
+    <string name="voice_prompt">Voice search is not configured on this device</string>
+    <string name="lens_prompt">Visual search &amp; QR scanner coming soon</string>
+    <string name="incognito_banner">You’ve gone Incognito — history &amp; cookies aren’t saved</string>
+</resources>
