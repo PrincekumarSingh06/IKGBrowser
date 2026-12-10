@@ -14,7 +14,10 @@
     <string name="new_incognito_tab">New Incognito tab</string>
     <string name="tabs_title">Open tabs</string>
     <string name="settings_title">IKGBrowser settings</string>
-    <string name="voice_prompt">Voice search is not configured on this device</string>
-    <string name="lens_prompt">Visual search &amp; QR scanner coming soon</string>
+    <string name="bookmarks_title">Bookmarks</string>
+    <string name="history_title">Browsing History</string>
+    <string name="profile_title">Browser Profile</string>
+    <string name="lens_title">Visual &amp; Quick Search</string>
+    <string name="find_hint">Find in page…</string>
     <string name="incognito_banner">You’ve gone Incognito — history &amp; cookies aren’t saved</string>
 </resources>

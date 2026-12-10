@@ -1,26 +1,38 @@
 package com.ikg.browser
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.speech.RecognizerIntent
+import android.text.Editable
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -28,23 +40,33 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.ikg.browser.databinding.ActivityMainBinding
 import com.ikg.browser.databinding.DialogAddShortcutBinding
+import com.ikg.browser.databinding.DialogLensBinding
+import com.ikg.browser.databinding.DialogListSheetBinding
+import com.ikg.browser.databinding.DialogProfileBinding
 import com.ikg.browser.databinding.DialogSettingsBinding
 import com.ikg.browser.databinding.DialogTabsBinding
 import com.ikg.browser.model.BrowserSettings
+import com.ikg.browser.model.BrowserStorage
 import com.ikg.browser.model.BrowserTab
+import com.ikg.browser.model.SavedEntry
 import com.ikg.browser.model.SearchEngine
 import com.ikg.browser.model.ShortcutItem
 import com.ikg.browser.model.TipAction
 import com.ikg.browser.model.TipItem
+import com.ikg.browser.ui.HistoryBookmarksAdapter
 import com.ikg.browser.ui.ShortcutAdapter
 import com.ikg.browser.ui.TabsAdapter
 import com.ikg.browser.ui.TipsPagerAdapter
+import kotlin.math.abs
 
 /**
  * Main activity hosting both the Chrome-inspired Material You New Tab Home UI
@@ -54,14 +76,18 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var settings: BrowserSettings
+    private lateinit var storage: BrowserStorage
 
     private val tabs = mutableListOf<BrowserTab>()
     private var activeTabIndex = 0
     private var nextTabId = 1L
+    private var currentIsIncognitoTheme = false
 
     private val shortcuts = mutableListOf<ShortcutItem>()
     private lateinit var shortcutAdapter: ShortcutAdapter
     private lateinit var tipsAdapter: TipsPagerAdapter
+
+    private var activeDotIndex = 0
 
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -75,27 +101,52 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val imagePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            Toast.makeText(this, "Opening Google Lens visual search…", Toast.LENGTH_SHORT).show()
+            navigateCurrentTab("https://lens.google.com/uploadbyurl")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        setupSolidSystemBarsInsets()
+
         settings = BrowserSettings(this)
+        storage = BrowserStorage(this)
         tabs.add(BrowserTab(id = nextTabId++))
 
         setupShortcuts()
         setupTipsCarousel()
         setupHomeControls()
         setupBrowserControls()
+        setupFindBar()
+        setupPressAnimations()
         setupBackNavigation()
 
+        refreshProfileBadge()
         handleIncomingIntent(intent)
-        renderActiveTab()
+        renderActiveTab(animateTransition = false)
+        animateHomeEntrance()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    private fun setupSolidSystemBarsInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { view, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
+            insets
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -107,18 +158,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun currentTab(): BrowserTab = tabs[activeTabIndex]
 
+    private fun refreshProfileBadge() {
+        val initial = storage.profileName.firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+        binding.tvAvatarInitial.text = initial
+    }
+
     private fun setupShortcuts() {
-        shortcuts.addAll(
-            listOf(
-                ShortcutItem("IKG AI", "https://www.perplexity.ai", R.drawable.ic_site_google),
-                ShortcutItem("Facebook", "https://m.facebook.com", R.drawable.ic_site_facebook),
-                ShortcutItem("Cricbuzz.c…", "https://www.cricbuzz.com", R.drawable.ic_site_cricbuzz),
-                ShortcutItem("YouTube", "https://m.youtube.com", R.drawable.ic_site_youtube),
-                ShortcutItem("Wikipedia", "https://en.m.wikipedia.org", R.drawable.ic_site_wiki),
-                ShortcutItem("GitHub", "https://github.com", R.drawable.ic_site_github),
-                ShortcutItem("Add", "", R.drawable.ic_add, isAddButton = true)
-            )
-        )
+        loadShortcutsList()
 
         shortcutAdapter = ShortcutAdapter(
             items = shortcuts,
@@ -132,16 +178,19 @@ class MainActivity : AppCompatActivity() {
             onLongClick = { item ->
                 if (item.isCustom) {
                     AlertDialog.Builder(this)
-                        .setTitle("Remove shortcut")
-                        .setMessage("Remove \"${item.title}\" from shortcuts?")
-                        .setPositiveButton("Remove") { _, _ ->
-                            val idx = shortcuts.indexOf(item)
-                            if (idx >= 0) {
-                                shortcuts.removeAt(idx)
-                                shortcutAdapter.notifyItemRemoved(idx)
+                        .setTitle("Manage shortcut")
+                        .setItems(arrayOf("Edit shortcut", "Remove shortcut")) { _, which ->
+                            if (which == 0) {
+                                showEditShortcutDialog(item)
+                            } else {
+                                val idx = shortcuts.indexOf(item)
+                                if (idx >= 0) {
+                                    shortcuts.removeAt(idx)
+                                    storage.saveCustomShortcuts(shortcuts)
+                                    shortcutAdapter.notifyItemRemoved(idx)
+                                }
                             }
                         }
-                        .setNegativeButton("Cancel", null)
                         .show()
                 }
             }
@@ -151,6 +200,22 @@ class MainActivity : AppCompatActivity() {
             layoutManager = LinearLayoutManager(this@MainActivity, LinearLayoutManager.HORIZONTAL, false)
             adapter = shortcutAdapter
         }
+    }
+
+    private fun loadShortcutsList() {
+        shortcuts.clear()
+        shortcuts.addAll(
+            listOf(
+                ShortcutItem("IKG AI", "https://www.perplexity.ai", R.drawable.ic_site_google),
+                ShortcutItem("Facebook", "https://m.facebook.com", R.drawable.ic_site_facebook),
+                ShortcutItem("Cricbuzz.c…", "https://www.cricbuzz.com", R.drawable.ic_site_cricbuzz),
+                ShortcutItem("YouTube", "https://m.youtube.com", R.drawable.ic_site_youtube),
+                ShortcutItem("Wikipedia", "https://en.m.wikipedia.org", R.drawable.ic_site_wiki),
+                ShortcutItem("GitHub", "https://github.com", R.drawable.ic_site_github)
+            )
+        )
+        shortcuts.addAll(storage.getCustomShortcuts())
+        shortcuts.add(ShortcutItem("Add", "", R.drawable.ic_add, isAddButton = true))
     }
 
     private fun setupTipsCarousel() {
@@ -195,6 +260,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.vpTips.adapter = tipsAdapter
+        binding.vpTips.setPageTransformer { page, position ->
+            val absPos = abs(position)
+            page.alpha = 1f - (absPos * 0.35f).coerceAtMost(0.6f)
+            val scale = 1f - (absPos * 0.05f).coerceAtMost(0.05f)
+            page.scaleX = scale
+            page.scaleY = scale
+        }
         binding.vpTips.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 updateCarouselDots(position)
@@ -203,12 +275,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateCarouselDots(selected: Int) {
+        if (selected == activeDotIndex) return
         val dots = listOf(binding.dot0, binding.dot1, binding.dot2, binding.dot3)
+        val density = resources.displayMetrics.density
+        val smallW = (7 * density).toInt()
+        val activeW = (18 * density).toInt()
+
         dots.forEachIndexed { index, view ->
+            val isNowActive = index == selected
             view.setBackgroundResource(
-                if (index == selected) R.drawable.bg_dot_active else R.drawable.bg_dot_inactive
+                if (isNowActive) R.drawable.bg_dot_active else R.drawable.bg_dot_inactive
             )
+            val targetW = if (isNowActive) activeW else smallW
+            val startW = view.layoutParams.width
+            if (startW != targetW) {
+                ValueAnimator.ofInt(startW, targetW).apply {
+                    duration = 200
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { anim ->
+                        val lp = view.layoutParams
+                        lp.width = anim.animatedValue as Int
+                        view.layoutParams = lp
+                    }
+                    start()
+                }
+            }
         }
+        activeDotIndex = selected
     }
 
     private fun setupHomeControls() {
@@ -216,13 +309,9 @@ class MainActivity : AppCompatActivity() {
             binding.homeScrollView.smoothScrollTo(0, 0)
         }
 
-        binding.btnProfile.setOnClickListener {
-            Toast.makeText(this, "Signed in as PrincekumarSingh06", Toast.LENGTH_SHORT).show()
-        }
-
+        binding.btnProfile.setOnClickListener { showProfileSheet() }
         binding.btnHomeTabs.setOnClickListener { showTabsSheet() }
         binding.btnHomeMenu.setOnClickListener { showHomeOverflowMenu(it) }
-
         binding.btnSearchAdd.setOnClickListener { openNewTab(incognito = currentTab().isIncognito) }
 
         binding.etHomeSearch.setOnEditorActionListener { _, actionId, event ->
@@ -243,10 +332,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnVoiceSearch.setOnClickListener { launchVoiceSearch() }
-        binding.btnLensSearch.setOnClickListener {
-            Toast.makeText(this, getString(R.string.lens_prompt), Toast.LENGTH_SHORT).show()
-        }
-
+        binding.btnLensSearch.setOnClickListener { showLensSheet() }
         binding.chipAiMode.setOnClickListener { toggleAiMode() }
 
         binding.chipIncognito.setOnClickListener {
@@ -254,7 +340,7 @@ class MainActivity : AppCompatActivity() {
                 val normalIndex = tabs.indexOfFirst { !it.isIncognito }
                 if (normalIndex >= 0) {
                     activeTabIndex = normalIndex
-                    renderActiveTab()
+                    renderActiveTab(animateTransition = false)
                 } else {
                     openNewTab(incognito = false)
                 }
@@ -269,10 +355,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupBrowserControls() {
-        binding.btnBrowserHome.setOnClickListener {
+        val goHome = {
             currentTab().isHome = true
-            renderActiveTab()
+            binding.findBar.visibility = View.GONE
+            currentTab().webView?.clearMatches()
+            renderActiveTab(animateTransition = true)
         }
+
+        binding.btnBrowserHome.setOnClickListener { goHome() }
+        binding.btnNavHome.setOnClickListener { goHome() }
 
         binding.etBrowserUrl.setOnEditorActionListener { _, actionId, event ->
             val isEnter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
@@ -292,16 +383,119 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnReload.setOnClickListener {
-            currentTab().webView?.reload()
+            val wv = currentTab().webView ?: return@setOnClickListener
+            if (binding.webProgressBar.visibility == View.VISIBLE) {
+                wv.stopLoading()
+                binding.webProgressBar.visibility = View.GONE
+                binding.btnReload.setImageResource(R.drawable.ic_refresh)
+            } else {
+                wv.reload()
+            }
         }
 
+        binding.btnNavBack.setOnClickListener {
+            val wv = currentTab().webView
+            if (wv != null && wv.canGoBack()) {
+                wv.goBack()
+            } else {
+                goHome()
+            }
+        }
+
+        binding.btnNavForward.setOnClickListener {
+            val wv = currentTab().webView
+            if (wv != null && wv.canGoForward()) {
+                wv.goForward()
+            }
+        }
+
+        binding.btnNavBookmark.setOnClickListener { toggleBookmarkForCurrentTab() }
+
         binding.btnBrowserTabs.setOnClickListener { showTabsSheet() }
+        binding.btnNavTabs.setOnClickListener { showTabsSheet() }
         binding.btnBrowserMenu.setOnClickListener { showBrowserOverflowMenu(it) }
+    }
+
+    private fun setupFindBar() {
+        binding.etFindQuery.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val query = s?.toString().orEmpty()
+                val wv = currentTab().webView ?: return
+                if (query.isEmpty()) {
+                    wv.clearMatches()
+                    binding.tvFindMatches.text = "0/0"
+                } else {
+                    wv.findAllAsync(query)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        binding.btnFindPrev.setOnClickListener { currentTab().webView?.findNext(false) }
+        binding.btnFindNext.setOnClickListener { currentTab().webView?.findNext(true) }
+        binding.btnFindClose.setOnClickListener {
+            binding.findBar.visibility = View.GONE
+            binding.etFindQuery.text?.clear()
+            currentTab().webView?.clearMatches()
+            hideKeyboard(binding.etFindQuery)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupPressAnimations() {
+        val interactiveViews = listOf(
+            binding.chipAiMode,
+            binding.chipIncognito,
+            binding.searchPillContainer,
+            binding.feedPreviewCard
+        )
+        interactiveViews.forEach { target ->
+            target.setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(140)
+                            .setInterpolator(DecelerateInterpolator()).start()
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    private fun animateHomeEntrance() {
+        val views = listOf(
+            binding.tvWordmark,
+            binding.searchPillContainer,
+            binding.chipAiMode,
+            binding.chipIncognito,
+            binding.shortcutsCard,
+            binding.tipsCard,
+            binding.feedPreviewCard
+        )
+        views.forEachIndexed { idx, view ->
+            view.alpha = 0f
+            view.translationY = 22f
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay((idx * 35).toLong())
+                .setDuration(260)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (binding.findBar.visibility == View.VISIBLE) {
+                    binding.btnFindClose.performClick()
+                    return
+                }
                 val tab = currentTab()
                 if (!tab.isHome) {
                     val webView = tab.webView
@@ -309,7 +503,7 @@ class MainActivity : AppCompatActivity() {
                         webView.goBack()
                     } else {
                         tab.isHome = true
-                        renderActiveTab()
+                        renderActiveTab(animateTransition = true)
                     }
                 } else {
                     isEnabled = false
@@ -322,7 +516,8 @@ class MainActivity : AppCompatActivity() {
     private fun toggleAiMode(forceOn: Boolean? = null) {
         val tab = currentTab()
         tab.isAiMode = forceOn ?: !tab.isAiMode
-        applyThemeForTab(tab)
+        applyThemeForTab(tab, animateColors = true)
+        binding.ivAiModeIcon.animate().rotationBy(360f).setDuration(320).start()
         if (tab.isAiMode) {
             binding.etHomeSearch.requestFocus()
             showKeyboard(binding.etHomeSearch)
@@ -332,10 +527,11 @@ class MainActivity : AppCompatActivity() {
     private fun navigateCurrentTab(rawInput: String) {
         val tab = currentTab()
         val targetUrl = settings.buildTargetUrl(rawInput, tab.isAiMode)
+        val wasHome = tab.isHome
         tab.url = targetUrl
         tab.isHome = false
         val webView = getOrCreateWebView(tab)
-        renderActiveTab()
+        renderActiveTab(animateTransition = wasHome)
         webView.loadUrl(targetUrl)
     }
 
@@ -350,7 +546,7 @@ class MainActivity : AppCompatActivity() {
         tabs.add(tab)
         activeTabIndex = tabs.lastIndex
         val webView = getOrCreateWebView(tab)
-        renderActiveTab()
+        renderActiveTab(animateTransition = true)
         webView.loadUrl(url)
     }
 
@@ -358,7 +554,7 @@ class MainActivity : AppCompatActivity() {
         tabs.add(BrowserTab(id = nextTabId++, isIncognito = incognito, isHome = true))
         activeTabIndex = tabs.lastIndex
         binding.etHomeSearch.text?.clear()
-        renderActiveTab()
+        renderActiveTab(animateTransition = true)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -371,16 +567,38 @@ class MainActivity : AppCompatActivity() {
         val webView = WebView(this).apply {
             applyWebViewPreferences(this, tab.isIncognito)
 
+            setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+                if (currentTab().id != tab.id) return@setFindListener
+                val current = if (numberOfMatches > 0) activeMatchOrdinal + 1 else 0
+                binding.tvFindMatches.text = "$current/$numberOfMatches"
+            }
+
+            setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                enqueueDownload(url, userAgent, contentDisposition, mimeType)
+            }
+
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     if (currentTab().id != tab.id) return
-                    binding.webProgressBar.progress = newProgress
-                    binding.webProgressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                    if (newProgress in 1..99) {
+                        binding.webProgressBar.alpha = 1f
+                        binding.webProgressBar.visibility = View.VISIBLE
+                        binding.webProgressBar.progress = newProgress
+                        binding.btnReload.setImageResource(R.drawable.ic_close)
+                    } else {
+                        binding.webProgressBar.animate().alpha(0f).setDuration(200).withEndAction {
+                            binding.webProgressBar.visibility = View.GONE
+                        }.start()
+                        binding.btnReload.setImageResource(R.drawable.ic_refresh)
+                    }
                 }
 
                 override fun onReceivedTitle(view: WebView?, title: String?) {
                     if (!title.isNullOrBlank()) {
                         tab.title = title
+                        if (!tab.isIncognito && tab.url.isNotBlank()) {
+                            storage.recordHistory(title, tab.url)
+                        }
                     }
                 }
             }
@@ -400,19 +618,55 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    if (currentTab().id == tab.id) {
+                        updateBrowserNavButtons()
+                    }
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (!url.isNullOrBlank()) {
                         tab.url = url
-                        if (currentTab().id == tab.id && !binding.etBrowserUrl.hasFocus()) {
-                            binding.etBrowserUrl.setText(url)
+                        if (!tab.isIncognito) {
+                            storage.recordHistory(tab.title, url)
                         }
-                        updateSecurityIcon(url)
+                        if (currentTab().id == tab.id) {
+                            if (!binding.etBrowserUrl.hasFocus()) {
+                                binding.etBrowserUrl.setText(url)
+                            }
+                            updateSecurityIcon(url)
+                            updateBrowserNavButtons()
+                        }
                     }
                 }
             }
         }
         tab.webView = webView
         return webView
+    }
+
+    private fun enqueueDownload(
+        url: String,
+        userAgent: String,
+        contentDisposition: String,
+        mimeType: String
+    ) {
+        runCatching {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setMimeType(mimeType)
+                addRequestHeader("User-Agent", userAgent)
+                setTitle(fileName)
+                setDescription("Downloading via IKGBrowser")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "Downloading $fileName…", Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(this, "Could not start download", Toast.LENGTH_SHORT).show()
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -438,21 +692,35 @@ class MainActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptCookie(!isIncognito)
     }
 
-    private fun renderActiveTab() {
+    private fun renderActiveTab(animateTransition: Boolean) {
         val tab = currentTab()
         val tabCountStr = tabs.size.toString()
         binding.tvHomeTabCount.text = tabCountStr
         binding.tvBrowserTabCount.text = tabCountStr
+        binding.tvNavTabCount.text = tabCountStr
 
-        applyThemeForTab(tab)
+        applyThemeForTab(tab, animateColors = true)
 
         if (tab.isHome) {
-            binding.homeScrollView.visibility = View.VISIBLE
-            binding.browserContainer.visibility = View.GONE
             binding.webViewHost.removeAllViews()
+            if (animateTransition && binding.homeScrollView.visibility != View.VISIBLE) {
+                binding.browserContainer.visibility = View.GONE
+                binding.homeScrollView.alpha = 0f
+                binding.homeScrollView.translationY = 18f
+                binding.homeScrollView.visibility = View.VISIBLE
+                binding.homeScrollView.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(220)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            } else {
+                binding.browserContainer.visibility = View.GONE
+                binding.homeScrollView.alpha = 1f
+                binding.homeScrollView.translationY = 0f
+                binding.homeScrollView.visibility = View.VISIBLE
+            }
         } else {
-            binding.homeScrollView.visibility = View.GONE
-            binding.browserContainer.visibility = View.VISIBLE
             val webView = getOrCreateWebView(tab)
             if (webView.parent !== binding.webViewHost) {
                 binding.webViewHost.removeAllViews()
@@ -460,17 +728,88 @@ class MainActivity : AppCompatActivity() {
             }
             binding.etBrowserUrl.setText(tab.url)
             updateSecurityIcon(tab.url)
+            updateBrowserNavButtons()
+
+            if (animateTransition && binding.browserContainer.visibility != View.VISIBLE) {
+                binding.homeScrollView.visibility = View.GONE
+                binding.browserContainer.alpha = 0f
+                binding.browserContainer.translationY = 20f
+                binding.browserContainer.visibility = View.VISIBLE
+                binding.browserContainer.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(220)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            } else {
+                binding.homeScrollView.visibility = View.GONE
+                binding.browserContainer.alpha = 1f
+                binding.browserContainer.translationY = 0f
+                binding.browserContainer.visibility = View.VISIBLE
+            }
         }
+    }
+
+    private fun updateBrowserNavButtons() {
+        val tab = currentTab()
+        val wv = tab.webView
+        val canBack = wv?.canGoBack() == true
+        val canForward = wv?.canGoForward() == true
+
+        binding.btnNavBack.alpha = if (canBack) 1.0f else 0.45f
+        binding.btnNavForward.isEnabled = canForward
+        binding.btnNavForward.alpha = if (canForward) 1.0f else 0.35f
+
+        val bookmarked = storage.isBookmarked(tab.url)
+        binding.btnNavBookmark.setImageResource(
+            if (bookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark
+        )
+        if (!bookmarked) {
+            val fg = ContextCompat.getColor(
+                this,
+                if (tab.isIncognito) R.color.text_incognito_primary else R.color.text_primary
+            )
+            binding.btnNavBookmark.imageTintList = ColorStateList.valueOf(fg)
+        } else {
+            binding.btnNavBookmark.imageTintList = null
+        }
+    }
+
+    private fun toggleBookmarkForCurrentTab() {
+        val tab = currentTab()
+        if (tab.url.isBlank()) return
+        val added = storage.toggleBookmark(tab.title, tab.url)
+        updateBrowserNavButtons()
+        binding.btnNavBookmark.animate()
+            .scaleX(1.22f).scaleY(1.22f).setDuration(110)
+            .withEndAction {
+                binding.btnNavBookmark.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+            }.start()
+        Toast.makeText(
+            this,
+            if (added) "Bookmark saved" else "Bookmark removed",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun updateSecurityIcon(url: String) {
         val isHttps = url.startsWith("https://", ignoreCase = true)
-        binding.ivSiteSecurity.alpha = if (isHttps) 1.0f else 0.45f
+        binding.ivSiteSecurity.setImageResource(if (isHttps) R.drawable.ic_lock else R.drawable.ic_globe)
+        binding.ivSiteSecurity.alpha = if (isHttps) 1.0f else 0.55f
     }
 
-    private fun applyThemeForTab(tab: BrowserTab) {
+    private fun applyThemeForTab(tab: BrowserTab, animateColors: Boolean) {
         val isIncognito = tab.isIncognito
-        val bgHome = ContextCompat.getColor(this, if (isIncognito) R.color.bg_incognito else R.color.bg_home)
+        val fromBg = (binding.rootContainer.background as? ColorDrawable)?.color
+            ?: ContextCompat.getColor(
+                this,
+                if (currentIsIncognitoTheme) R.color.bg_incognito else R.color.bg_home
+            )
+        val targetBg = ContextCompat.getColor(
+            this,
+            if (isIncognito) R.color.bg_incognito else R.color.bg_home
+        )
+
         val cardColor = ContextCompat.getColor(
             this, if (isIncognito) R.color.surface_incognito_card else R.color.surface_card
         )
@@ -484,25 +823,53 @@ class MainActivity : AppCompatActivity() {
             this, if (isIncognito) R.color.text_incognito_secondary else R.color.text_secondary
         )
 
-        window.statusBarColor = bgHome
-        window.navigationBarColor = bgHome
-        WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = !isIncognito
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !isIncognito
+        controller.isAppearanceLightNavigationBars = !isIncognito
 
-        binding.rootContainer.setBackgroundColor(bgHome)
-        binding.browserToolbar.setBackgroundColor(bgHome)
+        if (animateColors && fromBg != targetBg) {
+            ValueAnimator.ofArgb(fromBg, targetBg).apply {
+                duration = 260
+                addUpdateListener { anim ->
+                    val c = anim.animatedValue as Int
+                    window.statusBarColor = c
+                    window.navigationBarColor = c
+                    binding.rootContainer.setBackgroundColor(c)
+                    binding.browserToolbar.setBackgroundColor(c)
+                    binding.browserBottomNav.setBackgroundColor(c)
+                    binding.findBar.setBackgroundColor(c)
+                }
+                start()
+            }
+        } else {
+            window.statusBarColor = targetBg
+            window.navigationBarColor = targetBg
+            binding.rootContainer.setBackgroundColor(targetBg)
+            binding.browserToolbar.setBackgroundColor(targetBg)
+            binding.browserBottomNav.setBackgroundColor(targetBg)
+            binding.findBar.setBackgroundColor(targetBg)
+        }
+        currentIsIncognitoTheme = isIncognito
+
         binding.tvIncognitoBanner.visibility = if (isIncognito) View.VISIBLE else View.GONE
 
-        // Top bar tinting
         val primaryTint = ColorStateList.valueOf(textPrimary)
         binding.btnHomeTop.imageTintList = primaryTint
         binding.btnHomeMenu.imageTintList = primaryTint
         binding.btnBrowserHome.imageTintList = primaryTint
         binding.btnBrowserMenu.imageTintList = primaryTint
         binding.btnReload.imageTintList = primaryTint
+        binding.btnNavBack.imageTintList = primaryTint
+        binding.btnNavForward.imageTintList = primaryTint
+        binding.btnNavHome.imageTintList = primaryTint
+        binding.btnFindPrev.imageTintList = primaryTint
+        binding.btnFindNext.imageTintList = primaryTint
+        binding.btnFindClose.imageTintList = primaryTint
+
         binding.tvHomeTabCount.setTextColor(textPrimary)
         binding.tvBrowserTabCount.setTextColor(textPrimary)
+        binding.tvNavTabCount.setTextColor(textPrimary)
 
-        // Wordmark styling
         if (isIncognito) {
             binding.tvWordmark.text = getString(R.string.app_name)
             binding.tvWordmark.setTextColor(textPrimary)
@@ -510,14 +877,17 @@ class MainActivity : AppCompatActivity() {
             binding.tvWordmark.text = buildMulticolorWordmark(getString(R.string.app_name))
         }
 
-        // Search pill & AI Mode / Incognito pills
         binding.searchPillContainer.backgroundTintList = ColorStateList.valueOf(pillColor)
         binding.omniboxPill.backgroundTintList = ColorStateList.valueOf(pillColor)
+        binding.etFindQuery.backgroundTintList = ColorStateList.valueOf(pillColor)
         binding.etHomeSearch.setTextColor(textPrimary)
         binding.etHomeSearch.setHintTextColor(textSecondary)
         binding.etHomeSearch.setHint(if (tab.isAiMode) R.string.search_hint_ai else R.string.search_hint)
         binding.etBrowserUrl.setTextColor(textPrimary)
         binding.etBrowserUrl.setHintTextColor(textSecondary)
+        binding.etFindQuery.setTextColor(textPrimary)
+        binding.etFindQuery.setHintTextColor(textSecondary)
+        binding.tvFindMatches.setTextColor(textSecondary)
         binding.btnSearchAdd.imageTintList = primaryTint
         binding.btnVoiceSearch.imageTintList = primaryTint
         binding.btnLensSearch.imageTintList = primaryTint
@@ -547,13 +917,13 @@ class MainActivity : AppCompatActivity() {
         binding.tvIncognitoLabel.setTextColor(textPrimary)
         binding.tvIncognitoLabel.setText(if (isIncognito) R.string.exit_incognito else R.string.incognito)
 
-        // Cards
         binding.shortcutsCard.backgroundTintList = ColorStateList.valueOf(cardColor)
         binding.tipsCard.backgroundTintList = ColorStateList.valueOf(cardColor)
         binding.tvTipsHeader.setTextColor(textSecondary)
 
         shortcutAdapter.isIncognito = isIncognito
         tipsAdapter.isIncognito = isIncognito
+        updateBrowserNavButtons()
     }
 
     private fun buildMulticolorWordmark(word: String): SpannableString {
@@ -585,14 +955,18 @@ class MainActivity : AppCompatActivity() {
         PopupMenu(this, anchor).apply {
             menu.add(0, 1, 0, getString(R.string.new_tab))
             menu.add(0, 2, 1, getString(R.string.new_incognito_tab))
-            menu.add(0, 3, 2, getString(R.string.add_shortcut))
-            menu.add(0, 4, 3, "Settings")
+            menu.add(0, 3, 2, getString(R.string.bookmarks_title))
+            menu.add(0, 4, 3, getString(R.string.history_title))
+            menu.add(0, 5, 4, getString(R.string.add_shortcut))
+            menu.add(0, 6, 5, "Settings")
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> openNewTab(incognito = false)
                     2 -> openNewTab(incognito = true)
-                    3 -> showAddShortcutDialog()
-                    4 -> showSettingsSheet()
+                    3 -> showBookmarksSheet()
+                    4 -> showHistorySheet()
+                    5 -> showAddShortcutDialog()
+                    6 -> showSettingsSheet()
                 }
                 true
             }
@@ -601,30 +975,42 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showBrowserOverflowMenu(anchor: View) {
-        val webView = currentTab().webView
+        val tab = currentTab()
+        val webView = tab.webView
+        val bookmarked = storage.isBookmarked(tab.url)
         PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, "Back").isEnabled = webView?.canGoBack() == true
-            menu.add(0, 2, 1, "Forward").isEnabled = webView?.canGoForward() == true
-            menu.add(0, 3, 2, getString(R.string.new_tab))
-            menu.add(0, 4, 3, getString(R.string.new_incognito_tab))
-            menu.add(0, 5, 4, if (settings.desktopMode) "Mobile site" else "Desktop site")
-            menu.add(0, 6, 5, "Share URL")
-            menu.add(0, 7, 6, "Settings")
+            menu.add(0, 1, 0, if (bookmarked) "Remove bookmark" else "Bookmark page")
+            menu.add(0, 2, 1, getString(R.string.bookmarks_title))
+            menu.add(0, 3, 2, getString(R.string.history_title))
+            menu.add(0, 4, 3, "Find in page")
+            menu.add(0, 5, 4, getString(R.string.new_tab))
+            menu.add(0, 6, 5, getString(R.string.new_incognito_tab))
+            menu.add(0, 7, 6, if (settings.desktopMode) "Mobile site" else "Desktop site")
+            menu.add(0, 8, 7, "Share URL")
+            menu.add(0, 9, 8, "Open in external app")
+            menu.add(0, 10, 9, "Settings")
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
-                    1 -> webView?.goBack()
-                    2 -> webView?.goForward()
-                    3 -> openNewTab(incognito = false)
-                    4 -> openNewTab(incognito = true)
-                    5 -> {
+                    1 -> toggleBookmarkForCurrentTab()
+                    2 -> showBookmarksSheet()
+                    3 -> showHistorySheet()
+                    4 -> {
+                        binding.findBar.visibility = View.VISIBLE
+                        binding.etFindQuery.requestFocus()
+                        showKeyboard(binding.etFindQuery)
+                    }
+                    5 -> openNewTab(incognito = false)
+                    6 -> openNewTab(incognito = true)
+                    7 -> {
                         settings.desktopMode = !settings.desktopMode
                         webView?.let {
-                            applyWebViewPreferences(it, currentTab().isIncognito)
+                            applyWebViewPreferences(it, tab.isIncognito)
                             it.reload()
                         }
                     }
-                    6 -> shareCurrentUrl()
-                    7 -> showSettingsSheet()
+                    8 -> shareCurrentUrl()
+                    9 -> openCurrentInExternalApp()
+                    10 -> showSettingsSheet()
                 }
                 true
             }
@@ -642,6 +1028,181 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(shareIntent, "Share link"))
     }
 
+    private fun openCurrentInExternalApp() {
+        val url = currentTab().url
+        if (url.isBlank()) return
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(this, "No external app found for this link", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showProfileSheet() {
+        val dialog = BottomSheetDialog(this)
+        val sheetBinding = DialogProfileBinding.inflate(layoutInflater)
+        dialog.setContentView(sheetBinding.root)
+
+        val updateHeader = {
+            val name = storage.profileName
+            sheetBinding.tvProfileName.text = name
+            sheetBinding.tvProfileSheetAvatar.text = name.firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+            val bookmarkCount = storage.getBookmarks().size
+            sheetBinding.tvProfileStats.text =
+                "${tabs.size} open tab${if (tabs.size == 1) "" else "s"} • $bookmarkCount bookmark${if (bookmarkCount == 1) "" else "s"}"
+        }
+        updateHeader()
+
+        sheetBinding.btnEditProfile.setOnClickListener {
+            val input = EditText(this).apply {
+                setText(storage.profileName)
+                setSelection(text.length)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Edit profile name")
+                .setView(input)
+                .setPositiveButton("Save") { _, _ ->
+                    storage.profileName = input.text.toString()
+                    refreshProfileBadge()
+                    updateHeader()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        sheetBinding.btnProfileBookmarks.setOnClickListener {
+            dialog.dismiss()
+            showBookmarksSheet()
+        }
+        sheetBinding.btnProfileHistory.setOnClickListener {
+            dialog.dismiss()
+            showHistorySheet()
+        }
+        sheetBinding.btnProfileSettings.setOnClickListener {
+            dialog.dismiss()
+            showSettingsSheet()
+        }
+
+        dialog.show()
+    }
+
+    private fun showLensSheet() {
+        val dialog = BottomSheetDialog(this)
+        val sheetBinding = DialogLensBinding.inflate(layoutInflater)
+        dialog.setContentView(sheetBinding.root)
+
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clipText = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        sheetBinding.tvLensClipboardLabel.text = if (clipText.isNotEmpty()) {
+            "Search clipboard: $clipText"
+        } else {
+            "Clipboard is empty"
+        }
+
+        sheetBinding.btnLensClipboard.setOnClickListener {
+            if (clipText.isNotEmpty()) {
+                dialog.dismiss()
+                navigateCurrentTab(clipText)
+            } else {
+                Toast.makeText(this, "Copy a URL or text first", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        sheetBinding.btnLensPickImage.setOnClickListener {
+            dialog.dismiss()
+            imagePickerLauncher.launch("image/*")
+        }
+
+        sheetBinding.btnLensOpenWeb.setOnClickListener {
+            dialog.dismiss()
+            navigateCurrentTab("https://lens.google.com")
+        }
+
+        dialog.show()
+    }
+
+    private fun showBookmarksSheet() {
+        val entries = storage.getBookmarks()
+        showEntriesSheet(
+            title = getString(R.string.bookmarks_title),
+            entries = entries,
+            iconRes = R.drawable.ic_bookmark_filled,
+            emptyMessage = "No bookmarks yet — tap the bookmark icon while browsing",
+            showClearAll = false,
+            onDeleteEntry = { entry -> storage.removeBookmark(entry.url) },
+            onClearAll = {}
+        )
+    }
+
+    private fun showHistorySheet() {
+        val entries = storage.getHistory()
+        showEntriesSheet(
+            title = getString(R.string.history_title),
+            entries = entries,
+            iconRes = R.drawable.ic_history,
+            emptyMessage = "No browsing history yet",
+            showClearAll = entries.isNotEmpty(),
+            onDeleteEntry = { entry -> storage.removeHistoryItem(entry.url) },
+            onClearAll = { storage.clearHistory() }
+        )
+    }
+
+    private fun showEntriesSheet(
+        title: String,
+        entries: MutableList<SavedEntry>,
+        iconRes: Int,
+        emptyMessage: String,
+        showClearAll: Boolean,
+        onDeleteEntry: (SavedEntry) -> Unit,
+        onClearAll: () -> Unit
+    ) {
+        val dialog = BottomSheetDialog(this)
+        val sheetBinding = DialogListSheetBinding.inflate(layoutInflater)
+        dialog.setContentView(sheetBinding.root)
+
+        sheetBinding.tvSheetTitle.text = title
+        sheetBinding.tvEmptyState.text = emptyMessage
+        sheetBinding.btnSheetAction.visibility = if (showClearAll) View.VISIBLE else View.GONE
+
+        lateinit var adapter: HistoryBookmarksAdapter
+        val updateEmptyState = {
+            val empty = entries.isEmpty()
+            sheetBinding.tvEmptyState.visibility = if (empty) View.VISIBLE else View.GONE
+            sheetBinding.rvEntries.visibility = if (empty) View.GONE else View.VISIBLE
+            if (empty) sheetBinding.btnSheetAction.visibility = View.GONE
+        }
+
+        adapter = HistoryBookmarksAdapter(
+            entries = entries,
+            iconRes = iconRes,
+            onOpen = { entry ->
+                dialog.dismiss()
+                navigateCurrentTab(entry.url)
+            },
+            onDelete = { entry, pos ->
+                onDeleteEntry(entry)
+                entries.removeAt(pos)
+                adapter.notifyItemRemoved(pos)
+                updateEmptyState()
+            }
+        )
+
+        sheetBinding.rvEntries.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            this.adapter = adapter
+        }
+
+        sheetBinding.btnSheetAction.setOnClickListener {
+            onClearAll()
+            entries.clear()
+            adapter.notifyDataSetChanged()
+            updateEmptyState()
+        }
+
+        updateEmptyState()
+        dialog.show()
+    }
+
     private fun showTabsSheet() {
         val dialog = BottomSheetDialog(this)
         val sheetBinding = DialogTabsBinding.inflate(layoutInflater)
@@ -655,7 +1216,7 @@ class MainActivity : AppCompatActivity() {
                 val idx = tabs.indexOfFirst { it.id == selected.id }
                 if (idx >= 0) {
                     activeTabIndex = idx
-                    renderActiveTab()
+                    renderActiveTab(animateTransition = false)
                 }
                 dialog.dismiss()
             },
@@ -671,7 +1232,7 @@ class MainActivity : AppCompatActivity() {
                         activeTabIndex = tabs.lastIndex
                     }
                     tabsAdapter.notifyDataSetChanged()
-                    renderActiveTab()
+                    renderActiveTab(animateTransition = false)
                     if (tabs.size == 1 && tabs[0].isHome) {
                         dialog.dismiss()
                     }
@@ -739,7 +1300,8 @@ class MainActivity : AppCompatActivity() {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
             tabs.forEach { it.webView?.clearCache(true) }
-            Toast.makeText(this, "Cleared cache and cookies", Toast.LENGTH_SHORT).show()
+            storage.clearHistory()
+            Toast.makeText(this, "Cleared cache, cookies, and history", Toast.LENGTH_SHORT).show()
             dialog.dismiss()
         }
 
@@ -770,7 +1332,34 @@ class MainActivity : AppCompatActivity() {
                             isCustom = true
                         )
                     )
+                    storage.saveCustomShortcuts(shortcuts)
                     shortcutAdapter.notifyItemInserted(insertPos)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showEditShortcutDialog(item: ShortcutItem) {
+        val dlgBinding = DialogAddShortcutBinding.inflate(layoutInflater)
+        dlgBinding.etShortcutName.setText(item.title)
+        dlgBinding.etShortcutUrl.setText(item.url)
+        AlertDialog.Builder(this)
+            .setTitle("Edit shortcut")
+            .setView(dlgBinding.root)
+            .setPositiveButton("Save") { _, _ ->
+                val name = dlgBinding.etShortcutName.text.toString().trim()
+                val rawUrl = dlgBinding.etShortcutUrl.text.toString().trim()
+                val idx = shortcuts.indexOf(item)
+                if (idx >= 0 && name.isNotEmpty() && rawUrl.isNotEmpty()) {
+                    val normalizedUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                        rawUrl
+                    } else {
+                        "https://$rawUrl"
+                    }
+                    shortcuts[idx] = item.copy(title = name, url = normalizedUrl)
+                    storage.saveCustomShortcuts(shortcuts)
+                    shortcutAdapter.notifyItemChanged(idx)
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -785,7 +1374,20 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             voiceLauncher.launch(intent)
         }.onFailure {
-            Toast.makeText(this, getString(R.string.voice_prompt), Toast.LENGTH_SHORT).show()
+            val input = EditText(this).apply {
+                hint = "Type search query…"
+                setSingleLine(true)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Quick Search")
+                .setMessage("Speech service unavailable on this device. Enter a search query:")
+                .setView(input)
+                .setPositiveButton("Search") { _, _ ->
+                    val q = input.text.toString().trim()
+                    if (q.isNotEmpty()) navigateCurrentTab(q)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
     }
 

@@ -4,7 +4,8 @@
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_home">
+    android:background="@color/bg_home"
+    android:fitsSystemWindows="true">
 
     <!-- ==================== NEW TAB / HOME VIEW ==================== -->
     <androidx.core.widget.NestedScrollView
@@ -19,6 +20,7 @@
             android:id="@+id/homeContent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:animateLayoutChanges="true"
             android:orientation="vertical"
             android:paddingBottom="24dp">
 
@@ -317,7 +319,7 @@
 
                 <View
                     android:id="@+id/dot0"
-                    android:layout_width="7dp"
+                    android:layout_width="18dp"
                     android:layout_height="7dp"
                     android:layout_marginHorizontal="4dp"
                     android:background="@drawable/bg_dot_active" />
@@ -432,6 +434,7 @@
         android:id="@+id/browserContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:animateLayoutChanges="true"
         android:background="@color/surface_card"
         android:orientation="vertical"
         android:visibility="gone">
@@ -535,6 +538,69 @@
                 android:src="@drawable/ic_more_vert" />
         </LinearLayout>
 
+        <!-- Inline Find In Page Bar -->
+        <LinearLayout
+            android:id="@+id/findBar"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@color/bg_home"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/etFindQuery"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_search_pill"
+                android:hint="@string/find_hint"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:paddingHorizontal="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_hint"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvFindMatches"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="0/0"
+                android:textColor="@color/text_secondary"
+                android:textSize="12.5sp" />
+
+            <ImageButton
+                android:id="@+id/btnFindPrev"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Previous match"
+                android:padding="6dp"
+                android:src="@drawable/ic_chevron_up" />
+
+            <ImageButton
+                android:id="@+id/btnFindNext"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Next match"
+                android:padding="6dp"
+                android:src="@drawable/ic_chevron_down" />
+
+            <ImageButton
+                android:id="@+id/btnFindClose"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Close find"
+                android:padding="6dp"
+                android:src="@drawable/ic_close" />
+        </LinearLayout>
+
         <ProgressBar
             android:id="@+id/webProgressBar"
             style="?android:attr/progressBarStyleHorizontal"
@@ -542,7 +608,6 @@
             android:layout_height="2.5dp"
             android:indeterminate="false"
             android:max="100"
-            android:progressDrawable="@android:drawable/progress_horizontal"
             android:progressTint="@color/progress_bar"
             android:visibility="gone" />
 
@@ -551,6 +616,82 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1" />
+
+        <!-- Browser Bottom Navigation Bar -->
+        <LinearLayout
+            android:id="@+id/browserBottomNav"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:background="@color/bg_home"
+            android:elevation="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp">
+
+            <ImageButton
+                android:id="@+id/btnNavBack"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Back"
+                android:padding="10dp"
+                android:src="@drawable/ic_arrow_back" />
+
+            <ImageButton
+                android:id="@+id/btnNavForward"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Forward"
+                android:padding="10dp"
+                android:src="@drawable/ic_arrow_forward" />
+
+            <ImageButton
+                android:id="@+id/btnNavHome"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Home"
+                android:padding="10dp"
+                android:src="@drawable/ic_home" />
+
+            <ImageButton
+                android:id="@+id/btnNavBookmark"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Bookmark"
+                android:padding="10dp"
+                android:src="@drawable/ic_bookmark" />
+
+            <FrameLayout
+                android:id="@+id/btnNavTabs"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="@string/tabs_title"
+                android:focusable="true">
+
+                <TextView
+                    android:id="@+id/tvNavTabCount"
+                    android:layout_width="21dp"
+                    android:layout_height="21dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_tab_count"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="1"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+        </LinearLayout>
     </LinearLayout>
 
 </FrameLayout>
